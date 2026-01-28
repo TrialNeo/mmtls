@@ -1,7 +1,9 @@
 package mmtls
 
 import (
+	util "GuMiniChat/utils"
 	"GuMiniChat/utils/GuBuffer"
+	"fmt"
 )
 
 /*
@@ -12,9 +14,10 @@ extEcdsaSigHandler 直接读就是了
 	43 13 7C A3 BF E3 63 5B 25 08 0B 4C EE 75 D6 8A C8 DD 77 A1 A3 7F
 */
 func (m *MMTLS) extEcdsaSigHandler(pack *GuBuffer.GuUnPacket) {
+	pack.Skip(1)
 	m.ecdsaSignature = pack.GetToken()
-	//fmt.Printf("%X\n", m.ecdsaSignature)
-	//if !m.verifyEcdsa(m.ecdsaSignature) {
-	//	panic("verify signature failed")
-	//}
+	fmt.Println(util.BinToHex2(&m.ecdsaSignature))
+	if !m.verifyEcdsa(m.ecdsaSignature) {
+		panic("verify signature failed")
+	}
 }

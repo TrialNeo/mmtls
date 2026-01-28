@@ -2,7 +2,6 @@ package mmtls
 
 import (
 	"GuMiniChat/utils/GuBuffer"
-	"fmt"
 )
 
 const (
@@ -19,7 +18,6 @@ func (m *MMTLS) ClientHello() []byte {
 		buf.SetUint32(uint32(len(data))).
 			SetBytes(data)
 	})
-	fmt.Printf("record.data.sender\n%X\n", payloadData)
 	m.handshakeHasher.Write(payloadData)
 	m.clientSeqIota()
 

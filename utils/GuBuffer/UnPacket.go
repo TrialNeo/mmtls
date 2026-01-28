@@ -89,6 +89,12 @@ func (r *GuUnPacket) GetToken() []byte {
 	}
 	return r.GetBin(int(r.GetUint16()))
 }
+func (r *GuUnPacket) GetTokenForU32Len() []byte {
+	if r.GetLen() < 4 {
+		return make([]byte, 0)
+	}
+	return r.GetBin(int(r.GetUint32()))
+}
 
 func (r *GuUnPacket) GetTlv() (t *Tlv) {
 	if r.GetLen() < 4 {

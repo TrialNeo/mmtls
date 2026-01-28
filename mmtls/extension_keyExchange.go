@@ -4,15 +4,14 @@ import (
 	"GuMiniChat/utils/GuBuffer"
 	"crypto/ecdsa"
 	"crypto/elliptic"
-	"fmt"
 )
 
 /*
 /
-extKeyExgHandler 用于处理0x11的情况
+extKeyExgHandler 密钥交换
 */
 func (m *MMTLS) extKeyExgHandler(pack *GuBuffer.GuUnPacket) {
-	pack.Skip(10)
+	pack.Skip(15)
 	ecPoint := pack.GetToken()
 	x, y := elliptic.Unmarshal(curve, ecPoint)
 	m.serverPublicKey = &ecdsa.PublicKey{
@@ -31,7 +30,6 @@ func (m *MMTLS) extKeyExgHandler(pack *GuBuffer.GuUnPacket) {
 	if err != nil {
 		return
 	}
-	fmt.Println("hash extKeyExgHandler", m.handshakeHasher.Sum(nil))
 
 	m.trafficKey = trafficKey
 }

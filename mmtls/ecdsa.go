@@ -6,17 +6,15 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"fmt"
 	"golang.org/x/crypto/hkdf"
 	"hash"
 	"math/big"
 )
 
 var (
-	curve = elliptic.P256()
-
+	curve      = elliptic.P256()
 	ServerEcdh = &ecdsa.PublicKey{
-		Curve: curve,
+		Curve: elliptic.P256(),
 		X:     bigintFromHex("1da177b6a5ed34dabb3f2b047697ca8bbeb78c68389ced43317a298d77316d54"),
 		Y:     bigintFromHex("4175c032bc573d5ce4b3ac0b7f2b9a8d48ca4b990ce2fa3ce75cc9d12720fa35"),
 	}
@@ -68,7 +66,6 @@ func (c *MMTLS) computeTrafficKey(shareKey, info []byte) (*trafficKeyPair, error
 }
 
 func (c *MMTLS) verifyEcdsa(data []byte) bool {
-	fmt.Println("verifyEcdsa hash", c.handshakeHasher.Sum(nil))
 	dataHash := sha256.Sum256(c.handshakeHasher.Sum(nil))
 	return ecdsa.VerifyASN1(ServerEcdh, dataHash[:], data)
 }

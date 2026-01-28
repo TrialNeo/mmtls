@@ -3,7 +3,6 @@ package mmtls
 import (
 	"GuMiniChat/utils/GuBuffer"
 	"crypto/sha256"
-	"fmt"
 	"golang.org/x/crypto/hkdf"
 )
 
@@ -20,24 +19,26 @@ type sessionTicket struct {
 extNewSessionTicketHandler serverSeq = 2的时候的包
 */
 func (m *MMTLS) extNewSessionTicketHandler(pack *GuBuffer.GuUnPacket) {
+	pack.Skip(1)
 	count := pack.GetUint8()
 	m.SessionTickets = make([]sessionTicket, count)
 	for i := 0; i < int(count); i++ {
-		ticket := readSessionTicket(pack.GetBin(int(pack.GetUint32())))
+		ticket := readSessionTicket(pack.GetTokenForU32Len())
 		m.SessionTickets = append(m.SessionTickets, *ticket)
 	}
 	pskAccess := make([]byte, 32)
 	hkdf.Expand(
 		sha256.New,
 		m.connectKey,
-		m.hkdfExpand("PSK_ACCESS", m.handshakeHasher)).Read(pskAccess)
+		m.hkdfExpand("PSK_ACCESS", m.handshakeHasher)).
+		Read(pskAccess)
 
 	pskRefresh := make([]byte, 32)
 	hkdf.Expand(
 		sha256.New,
 		m.connectKey,
-		m.hkdfExpand("PSK_REFRESH", m.handshakeHasher)).Read(pskRefresh)
-	fmt.Println("hash extNewSessionTicketHandler", m.handshakeHasher.Sum(nil))
+		m.hkdfExpand("PSK_REFRESH", m.handshakeHasher)).
+		Read(pskRefresh)
 
 }
 

@@ -3,9 +3,11 @@ package main
 import (
 	"GuMiniChat/mmtls"
 	util "GuMiniChat/utils"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
+	"strings"
 )
 
 func main() {
@@ -16,38 +18,29 @@ func main() {
 		return
 	}
 	defer conn.Close()
-
 	clientHello := mc.ClientHello()
-
 	n, err := conn.Write(clientHello)
 	buf := make([]byte, 2048)
 	n, err = conn.Read(buf)
 	if err == io.EOF {
 		return
 	}
+	fmt.Println(strings.ToUpper(hex.EncodeToString(buf[:n])))
 	mc.ReadClientHello(buf[:n])
 	clientFinish := mc.ClientFinish()
-	fmt.Println("ClientFinish", util.BinToHex(clientFinish))
 	n, err = conn.Write(clientFinish)
 
-	//buf = make([]byte, 2048)
-	//n, err = conn.Read(buf)
-	//if err == io.EOF {
-	//	return
-	//}
-	//fmt.Println(util.BinToHex(buf[:n]))
+	fmt.Println(err)
 
 	noop := mc.ClientNoop()
 	n, err = conn.Write(noop)
-	fmt.Println("noop", util.BinToHex(noop))
-	n, err = conn.Write(clientFinish)
+	buf = make([]byte, 2048)
 	for {
-		buf = make([]byte, 2048)
 		n, err = conn.Read(buf)
-		if err != io.EOF {
-			continue
+		if err == io.EOF {
+			return
 		}
-		fmt.Printf(util.BinToHex(buf[:n]))
+		fmt.Println(util.BinToHex(buf[:n]))
 	}
 
 }

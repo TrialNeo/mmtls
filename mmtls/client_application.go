@@ -2,7 +2,6 @@ package mmtls
 
 import (
 	"GuMiniChat/utils/GuBuffer"
-	"fmt"
 )
 
 func (m *MMTLS) clientAppPacketBuild(dataType uint32, seq uint32, fun GuBuffer.GuPackFun) []byte {
@@ -15,8 +14,6 @@ func (m *MMTLS) clientAppPacketBuild(dataType uint32, seq uint32, fun GuBuffer.G
 			SetUint32(seq).
 			SetBytes(raw)
 	})
-	fmt.Println("appKey2", m.appKey)
-	fmt.Println("m.clientSeqLoad()", m.clientSeqLoad())
 	bin = aesGcmEncrypt(m.appKey, m.clientSeqLoad(), magicRecord, bin)
 	m.clientSeqIota()
 

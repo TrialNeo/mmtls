@@ -24,8 +24,6 @@ type MMTLS struct {
 	serverSeqNum *uint32
 	clientSeqNum *uint32
 
-	hasRecord bool
-
 	extensionReader map[extensionType]extensionHandler
 }
 type trafficKeyPair struct {
@@ -41,7 +39,6 @@ func NewMMTLS() *MMTLS {
 		clientSeqNum:    new(uint32),
 		handshakeHasher: sha256.New(),
 	}
-	m.extReg()
 	return m
 }
 
