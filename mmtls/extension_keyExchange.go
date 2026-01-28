@@ -26,7 +26,8 @@ func (m *MMTLS) extKeyExgHandler(pack *GuBuffer.GuUnPacket) {
 	)
 	trafficKey, err := m.computeTrafficKey(
 		m.connectKey,
-		m.hkdfExpand("handshake key expansion", m.handshakeHasher))
+		m.hkdfExpand("handshake key expansion", m.handshakeHasher),
+	)
 	if err != nil {
 		return
 	}
