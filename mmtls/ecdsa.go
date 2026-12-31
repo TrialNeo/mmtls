@@ -1,85 +1,127 @@
 package mmtls
 
 import (
+	"crypto/ecdh"
 	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+
 	"golang.org/x/crypto/hkdf"
-	"hash"
-	"math/big"
 )
 
-var (
-	curve      = elliptic.P256()
-	ServerEcdh = &ecdsa.PublicKey{
-		Curve: elliptic.P256(),
-		X:     bigintFromHex("1da177b6a5ed34dabb3f2b047697ca8bbeb78c68389ced43317a298d77316d54"),
-		Y:     bigintFromHex("4175c032bc573d5ce4b3ac0b7f2b9a8d48ca4b990ce2fa3ce75cc9d12720fa35"),
-	}
-)
+// Public MMTLS verification pins from the Linux 4.1.13.26 profile. They are
+// public protocol constants, not account credentials.
+const pinVersion5PEM = `-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvDq9RQg9ho32ctJGZ1+KtEFksBSF
+EECOCnuhqRPPXQtmvUrUtVvfIdFommkrg/Iyd8vYMdDdtO8GkeoCkJ6FBA==
+-----END PUBLIC KEY-----
+`
 
-func bigintFromHex(s string) *big.Int {
-	b := big.NewInt(0)
-	b.SetString(s, 16)
-	return b
+const pinVersion1000PEM = `-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvNO5sjEzAoQpX1WVHmJEM7sNn4d5
+GRix7PLXtaU+wrQ5LgCEwxu6s7hcEUHMMTc9Tc2I+1cuJMaLgST3Q3yKXg==
+-----END PUBLIC KEY-----
+`
+
+// pinnedPublicKey returns the certificate pin selected by the server's
+// certificate version. Only the offered versions are accepted.
+func pinnedPublicKey(version uint32) (*ecdsa.PublicKey, error) {
+	var pemText string
+	switch version {
+	case 5:
+		pemText = pinVersion5PEM
+	case 1000:
+		pemText = pinVersion1000PEM
+	default:
+		return nil, fmt.Errorf("mmtls: unsupported certificate version %d", version)
+	}
+	block, _ := pem.Decode([]byte(pemText))
+	if block == nil {
+		return nil, errors.New("mmtls: invalid embedded pin")
+	}
+	key, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("mmtls: parse embedded pin: %w", err)
+	}
+	publicKey, ok := key.(*ecdsa.PublicKey)
+	if !ok {
+		return nil, errors.New("mmtls: embedded pin is not an ECDSA key")
+	}
+	return publicKey, nil
 }
 
-func (m *MMTLS) genKeyPairs() error {
-	if m.privateKey == nil {
-		public, err := ecdsa.GenerateKey(curve, rand.Reader)
-		if err != nil {
-			return err
-		}
-		m.privateKey = public
-	}
-
-	if m.verifyEcdh == nil {
-		verify, err := ecdsa.GenerateKey(curve, rand.Reader)
-		if err != nil {
-			return err
-		}
-		m.verifyEcdh = verify
-	}
-
-	return nil
+func generateECDHKey() (*ecdh.PrivateKey, error) {
+	return ecdh.P256().GenerateKey(rand.Reader)
 }
 
-func (c *MMTLS) computeEphemeralSecret(x, y, z *big.Int) []byte {
-	r, _ := curve.ScalarMult(x, y, z.Bytes())
-	s := sha256.Sum256(r.Bytes())
-	return s[:]
+// handshakeSecret hashes the fixed-width P-256 shared secret coordinate. A
+// leading zero byte is part of the coordinate and must not be dropped.
+func handshakeSecret(shared []byte) ([]byte, error) {
+	if len(shared) != 32 {
+		return nil, errors.New("mmtls: invalid P256 shared secret width")
+	}
+	secret := sha256.Sum256(shared)
+	return secret[:], nil
 }
 
-func (c *MMTLS) computeTrafficKey(shareKey, info []byte) (*trafficKeyPair, error) {
-	trafficKey := make([]byte, 56)
-	if _, err := hkdf.Expand(sha256.New, shareKey, info).Read(trafficKey); err != nil {
+func randomBytes(n int) ([]byte, error) {
+	b := make([]byte, n)
+	if _, err := io.ReadFull(rand.Reader, b); err != nil {
+		return nil, fmt.Errorf("mmtls: random source: %w", err)
+	}
+	return b, nil
+}
+
+func hmacSHA256(key, data []byte) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write(data)
+	return mac.Sum(nil)
+}
+
+func hmacEqual(a, b []byte) bool {
+	return hmac.Equal(a, b)
+}
+
+func hkdfExpand(secret, info []byte, size int) ([]byte, error) {
+	out := make([]byte, size)
+	if _, err := io.ReadFull(hkdf.Expand(sha256.New, secret, info), out); err != nil {
+		return nil, fmt.Errorf("mmtls: HKDF expand: %w", err)
+	}
+	return out, nil
+}
+
+// expandLabel computes HKDF-Expand(secret, label || transcriptHash, size).
+func expandLabel(secret []byte, label string, transcriptHash []byte, size int) ([]byte, error) {
+	info := make([]byte, 0, len(label)+len(transcriptHash))
+	info = append(info, label...)
+	info = append(info, transcriptHash...)
+	return hkdfExpand(secret, info, size)
+}
+
+// computeTrafficKey splits 56 bytes of HKDF output into the client/server
+// AES-128 keys and 12-byte nonce bases used by one direction pair.
+func computeTrafficKey(secret, info []byte) (*trafficKeyPair, error) {
+	material, err := hkdfExpand(secret, info, 56)
+	if err != nil {
 		return nil, err
 	}
-	pair := &trafficKeyPair{}
-	pair.clientKey = trafficKey[:16]
-	pair.serverKey = trafficKey[16:32]
-	pair.clientNonce = trafficKey[32:44]
-	pair.serverNonce = trafficKey[44:]
+	pair := &trafficKeyPair{
+		clientKey:   cloneBytes(material[:16]),
+		serverKey:   cloneBytes(material[16:32]),
+		clientNonce: cloneBytes(material[32:44]),
+		serverNonce: cloneBytes(material[44:56]),
+	}
+	zeroBytes(material)
 	return pair, nil
 }
 
-func (c *MMTLS) verifyEcdsa(data []byte) bool {
-	dataHash := sha256.Sum256(c.handshakeHasher.Sum(nil))
-	return ecdsa.VerifyASN1(ServerEcdh, dataHash[:], data)
-}
-
-func (c *MMTLS) hkdfExpand(prefix string, hash hash.Hash) []byte {
-	info := []byte(prefix)
-	if hash != nil {
-		info = append(info, hash.Sum(nil)...)
-	}
-	return info
-}
-
-func (c *MMTLS) hmac(k []byte, d []byte) []byte {
-	hm := hmac.New(sha256.New, k)
-	hm.Write(d)
-	return hm.Sum(nil)
+func deriveTrafficKeys(secret []byte, label string, transcript []byte) (*trafficKeyPair, error) {
+	transcriptHash := sha256.Sum256(transcript)
+	return computeTrafficKey(secret, append([]byte(label), transcriptHash[:]...))
 }

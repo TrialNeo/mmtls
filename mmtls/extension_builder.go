@@ -1,58 +1,36 @@
 package mmtls
 
 import (
-	"GuMiniChat/utils/GuBuffer"
-	"crypto/elliptic"
+	"encoding/binary"
+	"errors"
 )
 
-func (m *MMTLS) pskExtensionBuild() []byte {
-	sessionTicket := sessionTicket{
-		ticketType:     0,
-		ticketLifeTime: 0,
-		ticketAgeAdd:   nil,
-		reversed:       0,
-		nonce:          nil,
-		ticket:         nil,
+// ecdheExtensionBuild builds extension 0x10 carrying the two ephemeral P-256
+// public points (key ids 5 and 6) and the offered protocol versions.
+func (m *MMTLS) ecdheExtensionBuild() ([]byte, error) {
+	shares := make([]byte, 0, ecdhKeyCount*(4+2+65))
+	for i, key := range m.privateKeys {
+		if key == nil {
+			return nil, errors.New("mmtls: missing ephemeral ECDH key")
+		}
+		point, err := sized(key.PublicKey().Bytes())
+		if err != nil {
+			return nil, err
+		}
+		share := make([]byte, 0, 4+len(point))
+		share = binary.BigEndian.AppendUint32(share, firstECDHKeyID+uint32(i))
+		share = append(share, point...)
+		shares = append(shares, section(share)...)
 	}
-	return GuBuffer.NewGuPacketFun(func(pack *GuBuffer.GuPacket) {
-		pack.SetBytes([]byte{0x00, 0x0F, 0x01}) //PSK Identity
-		pack.SetTokenInt32Len(GuBuffer.NewGuPacketFun(func(pack *GuBuffer.GuPacket) {
-			pack.SetUint8(sessionTicket.ticketType).
-				SetUint32(sessionTicket.ticketLifeTime).
-				SetBytes(sessionTicket.ticketAgeAdd).
-				SetUint16(uint16(sessionTicket.reversed)).
-				SetToken(sessionTicket.nonce).
-				SetToken(sessionTicket.ticket)
-		}))
-	})
-}
 
-func (m *MMTLS) ecdsaExtensionBuild() []byte {
-	pubPart := GuBuffer.NewGuPacketFun(func(pack *GuBuffer.GuPacket) {
-		pack.SetUint32(0x5).
-			SetToken(elliptic.Marshal(
-				m.privateKey.PublicKey.Curve,
-				m.privateKey.PublicKey.X,
-				m.privateKey.PublicKey.Y,
-			))
-	})
-	vefPart := GuBuffer.NewGuPacketFun(func(pack *GuBuffer.GuPacket) {
-		pack.SetUint32(0x6).
-			SetToken(elliptic.Marshal(
-				m.verifyEcdh.PublicKey.Curve,
-				m.verifyEcdh.PublicKey.X,
-				m.verifyEcdh.PublicKey.Y,
-			))
-	})
-	return GuBuffer.NewGuPacketFun(func(pack *GuBuffer.GuPacket) {
-		pack.SetBytes([]byte{0x00, 0x10, 0x02}) //PSK Identity
-		pack.SetBytes(GuBuffer.NewGuPacketFun(func(pack *GuBuffer.GuPacket) {
-			pack.SetTokenInt32Len(pubPart).
-				SetTokenInt32Len(vefPart).
-				SetUint8(0).
-				SetUint32(a1_RTT_PSK).
-				SetUint32(a1_RTT_ECDH).
-				SetUint32(a0_RTT_PSK)
-		}))
-	})
+	extra := []byte{0, 0, 0, 0, 2}
+	extra = binary.BigEndian.AppendUint32(extra, 5)
+	extra = binary.BigEndian.AppendUint32(extra, 1000)
+
+	// The caller wraps the extension content once with a u32 length inside the
+	// hello's extension list, exactly like the Rust section([1, extension]) layout.
+	content := []byte{0x00, 0x10, 0x02}
+	content = append(content, shares...)
+	content = append(content, extra...)
+	return content, nil
 }

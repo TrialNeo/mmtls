@@ -1,51 +1,18 @@
 package mmtls
 
-import (
-	"GuMiniChat/utils/GuBuffer"
-	"crypto/sha256"
-	"golang.org/x/crypto/hkdf"
-)
+import "errors"
 
-/*
-ClientFinish 完成ClientHello之后根据返回内容进行完成请求
-*/
-func (m *MMTLS) ClientFinish() []byte {
-	cliKey := make([]byte, 32)
-	_, _ = hkdf.Expand(
-		sha256.New,
-		m.connectKey,
-		m.hkdfExpand("client finished", nil),
-	).Read(cliKey)
-
-	cliKey = m.hmac(cliKey, m.handshakeHasher.Sum(nil))
-
-	raw := GuBuffer.NewGuPacketFun(func(buf *GuBuffer.GuPacket) {
-		data := GuBuffer.NewGuPacketFun(m.clientFinishPayload(cliKey))
-		buf.SetUint32(uint32(len(data))).
-			SetBytes(data)
-	})
-	payload := aesGcmEncrypt(m.trafficKey, m.clientSeqLoad(), magicHandshake, raw)
-	bin := GuBuffer.NewGuPacketFun(func(buf *GuBuffer.GuPacket) {
-		buf.SetUint8(magicHandshake).
-			SetUint16(MMTLSVer).
-			SetToken(payload)
-	})
-	m.clientSeqIota()
-	// ComputeMasterSecret
-	expandedSecret := make([]byte, 32)
-	hkdf.Expand(
-		sha256.New,
-		m.connectKey,
-		m.hkdfExpand("expanded secret", m.handshakeHasher)).Read(expandedSecret)
-	// AppKey
-	appKey, err := m.computeTrafficKey(
-		expandedSecret,
-		m.hkdfExpand("application data key expansion", m.handshakeHasher))
-	if err != nil {
-		return nil
+// ClientFinish returns the encrypted client Finished record prepared after the
+// server's flight was verified. The caller submits it once and then uses
+// ClientNoop or a Session for application traffic.
+func (m *MMTLS) ClientFinish() ([]byte, error) {
+	if m.state != stateServerFinished || m.pendingClientFinish == nil {
+		return nil, errors.New("mmtls: server handshake is not complete")
 	}
-	m.appKey = appKey
-	// fully complete handshake
-	//atomic.StoreInt32(&c.status, 1)
-	return bin
+	wire := m.pendingClientFinish
+	m.pendingClientFinish = nil
+	// Record sequence 1 was reserved for this message when it was sealed.
+	m.clientSeq = 2
+	m.state = stateClientFinished
+	return wire, nil
 }

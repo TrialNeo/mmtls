@@ -78,6 +78,12 @@ func (p *GuPacket) SetUint16(i uint16) *GuPacket {
 	return p
 }
 
+// SetUint16LE 小端序写入 uint16，MMTLS hello 内的版本字段使用该布局。
+func (p *GuPacket) SetUint16LE(i uint16) *GuPacket {
+	p.w.Write([]byte{(byte)(i >> 0), (byte)(i >> 8)})
+	return p
+}
+
 func (p *GuPacket) SetUint32(i uint32) *GuPacket {
 	p.w.Write([]byte{(byte)(i >> 24), (byte)(i >> 16), (byte)(i >> 8), (byte)(i >> 0)})
 	return p

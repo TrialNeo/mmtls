@@ -1,23 +1,48 @@
 package mmtls
 
 import (
-	util "GuMiniChat/utils"
-	"GuMiniChat/utils/GuBuffer"
+	"crypto/ecdsa"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 )
 
-/*
-extEcdsaSigHandler 直接读就是了
-
-	00 46
-	30 44 02 20 5D FD A3 7C 8C CB 05 9A 48 33 F5 C1 3A 7A FF E4 B4 09 47 65 BA 35 4A 8A 4D BC AF 55 04 5F A0 F3 02 20 42 50 F5 4B 15 5A B7 7E 1D 4E
-	43 13 7C A3 BF E3 63 5B 25 08 0B 4C EE 75 D6 8A C8 DD 77 A1 A3 7F
-*/
-func (m *MMTLS) extEcdsaSigHandler(pack *GuBuffer.GuUnPacket) {
-	pack.Skip(1)
-	m.ecdsaSignature = pack.GetToken()
-	fmt.Println(util.BinToHex2(&m.ecdsaSignature))
-	if !m.verifyEcdsa(m.ecdsaSignature) {
-		panic("verify signature failed")
+// extEcdsaSigHandler authenticates the server's ECDSA signature record. The
+// pin is chosen by the certificate version announced in ServerHello, and the
+// signed digest covers the whole transcript received so far (ClientHello,
+// ServerHello and this signature record's plaintext once verified).
+func (m *MMTLS) extEcdsaSigHandler(rec record) error {
+	if m.state != stateServerHello {
+		return errors.New("mmtls: unexpected signature state")
 	}
+	if rec.typ != magicHandshake {
+		return errors.New("mmtls: expected signature record")
+	}
+	if m.serverSeq != 1 {
+		return errors.New("mmtls: unexpected signature record sequence")
+	}
+	plain, err := openRecord(rec, m.trafficKey.serverKey, m.trafficKey.serverNonce, m.serverSeq)
+	if err != nil {
+		return fmt.Errorf("mmtls: signature record authentication failed: %w", err)
+	}
+	signature, err := signedPayload(plain, handshakeTypeSignature)
+	if err != nil {
+		return err
+	}
+	pin, err := m.pinFor(m.certVersion)
+	if err != nil {
+		return err
+	}
+	// The native profile signs SHA-256(transcript) as a message, which ECDSA
+	// then hashes again. Go's VerifyASN1 takes the final 32-byte digest.
+	transcriptHash := m.transcriptHash()
+	digest := sha256.Sum256(transcriptHash)
+	if !ecdsa.VerifyASN1(pin, digest[:], signature) {
+		return errors.New("mmtls: pinned server signature verification failed")
+	}
+	m.ecdsaSignature = cloneBytes(signature)
+	m.transcript = append(m.transcript, plain...)
+	m.serverSeq++
+	m.state = stateServerSignature
+	return nil
 }

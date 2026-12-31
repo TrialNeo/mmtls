@@ -1,46 +1,41 @@
 package main
 
 import (
-	"GuMiniChat/mmtls"
-	util "GuMiniChat/utils"
+	"context"
 	"encoding/hex"
 	"fmt"
-	"io"
-	"net"
-	"strings"
+	"time"
+
+	"GuMiniChat/mmtls"
 )
 
 func main() {
-	mc := mmtls.NewMMTLS()
-	conn, err := net.Dial("tcp", "long.weixin.qq.com:80")
+	options := &mmtls.Options{Timeout: 30 * time.Second}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	session, err := mmtls.Dial(ctx, "long.weixin.qq.com", options)
+	cancel()
 	if err != nil {
-		fmt.Println(err.Error())
+		fmt.Println(err)
 		return
 	}
-	defer conn.Close()
-	clientHello := mc.ClientHello()
-	n, err := conn.Write(clientHello)
-	buf := make([]byte, 2048)
-	n, err = conn.Read(buf)
-	if err == io.EOF {
+	defer session.Close()
+
+	short, err := session.ShortSession()
+	if err != nil {
+		fmt.Println(err)
 		return
 	}
-	fmt.Println(strings.ToUpper(hex.EncodeToString(buf[:n])))
-	mc.ReadClientHello(buf[:n])
-	clientFinish := mc.ClientFinish()
-	n, err = conn.Write(clientFinish)
+	fmt.Printf("MMTLS established: region=%d certVersion=%d ticketLifetime=%d\n",
+		session.CertificateRegion(), session.CertificateVersion(), short.Ticket.Lifetime)
 
-	fmt.Println(err)
-
-	noop := mc.ClientNoop()
-	n, err = conn.Write(noop)
-	buf = make([]byte, 2048)
+	// The session keeps the connection alive and decrypts every long-link
+	// frame. No account business envelope is added in this bare protocol demo.
 	for {
-		n, err = conn.Read(buf)
-		if err == io.EOF {
+		packet, err := session.ReadApplication(context.Background())
+		if err != nil {
+			fmt.Println(err)
 			return
 		}
-		fmt.Println(util.BinToHex(buf[:n]))
+		fmt.Printf("command=%d sequence=%d payload=%s\n", packet.Command, packet.Sequence, hex.EncodeToString(packet.Payload))
 	}
-
 }

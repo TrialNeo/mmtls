@@ -1,68 +1,49 @@
 package mmtls
 
 import (
-	"GuMiniChat/utils/GuBuffer"
-	"sync/atomic"
+	"errors"
+	"fmt"
 )
 
-//goland:noinspection ALL
-func (m *MMTLS) ReadClientHello(bin []byte) {
-
-	step := uint8(0)
-	pack := GuBuffer.NewGuUnPacket(bin)
-
-	for pack.GetLen() > 0 {
-		pack.Skip(1) //magic
-		pack.Skip(2) //mmtlsVer
-		buffer := pack.GetToken()
-		switch step {
-		case 0:
-			m.handshakeHasher.Write(buffer)
-			GuBuffer.NewGuUnPacketFun(buffer, func(buf *GuBuffer.GuUnPacket) {
-				buf.Skip(4)
-				buf.Skip(1)  //cmd
-				buf.Skip(2)  //protocolVer
-				buf.Skip(2)  //cipSuits
-				buf.Skip(32) //randombytes32
-				m.extKeyExgHandler(buf)
-			})
-
-		case 1:
-			buffer = aesGcmDecrypt(magicHandshake,
-				m.trafficKey,
-				atomic.LoadUint32(m.serverSeqNum),
-				buffer,
-				uint16(len(buffer)),
-			)
-			GuBuffer.NewGuUnPacketFun(buffer, func(buf *GuBuffer.GuUnPacket) {
-				m.extEcdsaSigHandler(GuBuffer.NewGuUnPacket(buf.GetTokenForU32Len()))
-			})
-			m.handshakeHasher.Write(buffer)
-		case 2:
-			buffer = aesGcmDecrypt(magicHandshake,
-				m.trafficKey,
-				atomic.LoadUint32(m.serverSeqNum),
-				buffer,
-				uint16(len(buffer)),
-			)
-			GuBuffer.NewGuUnPacketFun(buffer, func(buf *GuBuffer.GuUnPacket) {
-				m.extNewSessionTicketHandler(GuBuffer.NewGuUnPacket(buf.GetTokenForU32Len()))
-			})
-			m.handshakeHasher.Write(buffer)
-		case 3:
-			buffer = aesGcmDecrypt(magicHandshake,
-				m.trafficKey,
-				atomic.LoadUint32(m.serverSeqNum),
-				buffer,
-				uint16(len(buffer)),
-			)
-			GuBuffer.NewGuUnPacketFun(buffer, func(buf *GuBuffer.GuUnPacket) {
-				m.extSfHandler(GuBuffer.NewGuUnPacket(buf.GetTokenForU32Len()))
-			})
-		}
-
-		step++
-		m.serverSeqIota()
+// ReadClientHello consumes the complete server handshake flight
+// (ServerHello, Signature, Tickets, ServerFinished) in one byte slice.
+// Dial uses consumeServerHandshakeRecord so records can arrive one at a time
+// from any stream.
+func (m *MMTLS) ReadClientHello(bin []byte) error {
+	records, err := parseAllRecords(bin)
+	if err != nil {
+		return err
 	}
+	if len(records) == 0 {
+		return errors.New("mmtls: empty server handshake")
+	}
+	for _, rec := range records {
+		if err := m.consumeServerHandshakeRecord(rec); err != nil {
+			return err
+		}
+	}
+	if m.state != stateServerFinished {
+		return errors.New("mmtls: incomplete server handshake")
+	}
+	return nil
+}
 
+func (m *MMTLS) consumeServerHandshakeRecord(rec record) error {
+	var err error
+	switch m.state {
+	case stateHelloSent:
+		err = m.extKeyExgHandler(rec)
+	case stateServerHello:
+		err = m.extEcdsaSigHandler(rec)
+	case stateServerSignature:
+		err = m.extNewSessionTicketHandler(rec)
+	case stateServerTickets:
+		err = m.extSfHandler(rec)
+	default:
+		return fmt.Errorf("mmtls: unexpected server handshake record in state %d", m.state)
+	}
+	if err != nil {
+		return fmt.Errorf("mmtls: server handshake: %w", err)
+	}
+	return nil
 }
